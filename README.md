@@ -42,6 +42,7 @@ Tribe is a project management framework built for ease of collaboration - https:
     - [Component Architecture](#component-architecture)
     - [Forms and Input Fields](#forms-and-input-fields)
     - [Rendering Editor.js Content](#rendering-editorjs-content)
+    - [Real-time Messaging (Centrifugo)](#real-time-messaging-centrifugo)
   - [Deploying to Junction (Self-Hosted)](#deploying-to-junction-self-hosted)
 
 ---
@@ -1412,6 +1413,338 @@ import Editorjs from '../components/editorjs';
   <Editorjs @jsondata={{@model.modules.content}} />
 </template>
 ```
+
+---
+
+### Real-time Messaging (Centrifugo)
+
+Tribe includes a Centrifugo server for live updates. The channel rules, token issuing and server-side publishing are documented in the [tribe-core README](https://github.com/tribe-framework/tribe-core#real-time-messaging-centrifugo). This section covers the Ember side.
+
+#### Setup
+
+Install the Centrifugo JavaScript SDK:
+
+```bash
+npm install centrifuge
+```
+
+Add the connection URLs to `.env`:
+
+```env
+TRIBE_CENTRIFUGO_URL="wss://ws.domain.tld/connection/websocket"
+TRIBE_CENTRIFUGO_TOKEN_URL="/socket-token.php"
+```
+
+They are available as `ENV.TribeENV.CENTRIFUGO_URL` and `ENV.TribeENV.CENTRIFUGO_TOKEN_URL`. Leave `TRIBE_CENTRIFUGO_TOKEN_URL` empty if the app uses only `public` channels.
+
+#### Realtime Service
+
+`app/services/realtime.js` holds one connection for the whole app:
+
+```javascript
+import Service from '@ember/service';
+import { Centrifuge } from 'centrifuge';
+import ENV from '<your-application-name>/config/environment';
+
+const EVENTS = ['publication', 'subscribed', 'join', 'leave'];
+
+export default class RealtimeService extends Service {
+  client = null;
+
+  connect() {
+    if (!this.client) {
+      const tokenUrl = ENV.TribeENV.CENTRIFUGO_TOKEN_URL;
+      this.client = new Centrifuge(
+        ENV.TribeENV.CENTRIFUGO_URL,
+        tokenUrl ? { getToken: () => this.fetchToken(tokenUrl) } : {},
+      );
+      this.client.connect();
+    }
+
+    return this.client;
+  }
+
+  async fetchToken(tokenUrl) {
+    const response = await fetch(tokenUrl, { method: 'POST' });
+
+    if (response.status === 401 || response.status === 403) {
+      return '';
+    }
+
+    if (!response.ok) {
+      throw new Error(`Token request failed with status ${response.status}`);
+    }
+
+    return (await response.json()).token;
+  }
+
+  refresh() {
+    if (this.client) {
+      this.client.setToken('');
+      this.client.disconnect();
+      this.client.connect();
+    }
+  }
+
+  subscribe(channel, { publication, presence } = {}) {
+    const client = this.connect();
+    const subscription =
+      client.getSubscription(channel) ?? client.newSubscription(channel);
+    const listeners = {};
+
+    if (publication) {
+      listeners.publication = (context) =>
+        publication(context.data, context.info?.user ?? null);
+    }
+
+    if (presence) {
+      const update = async () => presence(await this.presence(channel));
+      listeners.subscribed = update;
+      listeners.join = update;
+      listeners.leave = update;
+    }
+
+    for (const [event, listener] of Object.entries(listeners)) {
+      subscription.on(event, listener);
+    }
+
+    if (subscription.state === 'subscribed') {
+      listeners.subscribed?.();
+    } else {
+      subscription.subscribe();
+    }
+
+    return () => {
+      for (const [event, listener] of Object.entries(listeners)) {
+        subscription.off(event, listener);
+      }
+
+      if (EVENTS.every((event) => subscription.listenerCount(event) === 0)) {
+        client.removeSubscription(subscription);
+      }
+    };
+  }
+
+  async publish(channel, data) {
+    const subscription = this.connect().getSubscription(channel);
+
+    if (!subscription) {
+      throw new Error(`Subscribe to ${channel} before publishing to it.`);
+    }
+
+    return subscription.publish(data);
+  }
+
+  async presence(channel) {
+    const { clients } = await this.connect().getSubscription(channel).presence();
+    return [...new Set(Object.values(clients).map((client) => client.user))];
+  }
+
+  willDestroy() {
+    super.willDestroy(...arguments);
+    this.client?.disconnect();
+  }
+}
+```
+
+- `connect()` opens the connection on first use. When `CENTRIFUGO_TOKEN_URL` returns `401` or `403`, the service connects anonymously.
+- `subscribe()` returns a cleanup function. Several components can listen to the same channel, and the subscription is removed when the last one cleans up.
+- `refresh()` reconnects with a fresh token. Call it after the user logs in or out.
+
+#### Subscribe Modifier
+
+`app/modifiers/subscribe.js` ties a subscription to an element's lifetime:
+
+```javascript
+import { modifier } from 'ember-modifier';
+
+export default modifier((element, [realtime, channel], handlers) =>
+  realtime.subscribe(channel, handlers),
+);
+```
+
+Pass `publication` to receive messages and `presence` to receive the list of online user IDs.
+
+#### Receiving Messages
+
+`publication` receives the message data and the ID of the user who published it, or `null` for server messages. This feed loads each post that the server announces on `public:news`:
+
+```gjs
+import Component from '@glimmer/component';
+import { service } from '@ember/service';
+import { TrackedArray } from 'tracked-built-ins';
+import subscribe from '../modifiers/subscribe';
+
+export default class NewsFeed extends Component {
+  @service realtime;
+  @service store;
+  posts = new TrackedArray([]);
+
+  addPost = async ({ id }) => {
+    this.posts.unshift(await this.store.findRecord('post', id));
+  };
+
+  <template>
+    <ul
+      class="list-group"
+      {{subscribe this.realtime "public:news" publication=this.addPost}}
+    >
+      {{#each this.posts as |post|}}
+        <li class="list-group-item">{{post.modules.title}}</li>
+      {{/each}}
+    </ul>
+  </template>
+}
+```
+
+Subscribe to `user:#<id>` the same way to receive messages for the logged-in user.
+
+#### Publishing Messages
+
+Browsers can publish only to `room` channels, and only after subscribing. The sender receives its own message back, so the template does not add it separately:
+
+```gjs
+import Component from '@glimmer/component';
+import { tracked } from '@glimmer/tracking';
+import { action } from '@ember/object';
+import { service } from '@ember/service';
+import { on } from '@ember/modifier';
+import { Input } from '@ember/component';
+import { TrackedArray } from 'tracked-built-ins';
+import subscribe from '../modifiers/subscribe';
+
+export default class RoomChat extends Component {
+  @service realtime;
+  @tracked draft = '';
+  messages = new TrackedArray([]);
+
+  get channel() {
+    return `room:${this.args.room}`;
+  }
+
+  receive = (data, user) => {
+    this.messages.push({ text: data.text, user });
+  };
+
+  @action
+  async send() {
+    await this.realtime.publish(this.channel, { text: this.draft });
+    this.draft = '';
+  }
+
+  <template>
+    <div {{subscribe this.realtime this.channel publication=this.receive}}>
+      <ul class="list-group mb-3">
+        {{#each this.messages as |message|}}
+          <li class="list-group-item">
+            <strong>{{message.user}}</strong>
+            {{message.text}}
+          </li>
+        {{/each}}
+      </ul>
+      <div class="input-group">
+        <Input class="form-control" @value={{this.draft}} />
+        <button class="btn btn-primary" type="button" {{on "click" this.send}}>
+          Send
+        </button>
+      </div>
+    </div>
+  </template>
+}
+```
+
+#### Showing Who Is Online
+
+`presence` receives the list of online user IDs when the subscription starts and again whenever someone joins or leaves:
+
+```gjs
+import Component from '@glimmer/component';
+import { tracked } from '@glimmer/tracking';
+import { service } from '@ember/service';
+import subscribe from '../modifiers/subscribe';
+
+export default class OnlineUsers extends Component {
+  @service realtime;
+  @tracked users = [];
+
+  setUsers = (users) => {
+    this.users = users;
+  };
+
+  <template>
+    <span
+      class="badge text-bg-success"
+      {{subscribe this.realtime "presence:site" presence=this.setUsers}}
+    >
+      {{this.users.length}} online
+    </span>
+  </template>
+}
+```
+
+`room` channels also support presence, so one element can pass both `publication` and `presence`.
+
+#### Logged-in Users
+
+`room`, `user` and `presence` channels need a token for the current user. Only a full API key can request one, and a full API key must never reach the browser, so the app's PHP side requests the token. Save this as `public/socket-token.php`, which the build copies next to `index.php`:
+
+```php
+<?php
+require __DIR__ . '/_init.php';
+
+header('Content-Type: application/json');
+header('Cache-Control: no-store');
+
+$user = currentUserId();
+
+if ($user === null) {
+    http_response_code(401);
+    echo json_encode(['error' => 'Not logged in.']);
+    exit;
+}
+
+$curl = curl_init(rtrim($_ENV['TRIBE_SERVER_API_URL'], '/') . '/socket.php');
+
+curl_setopt_array($curl, [
+    CURLOPT_POST           => true,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_TIMEOUT        => 5,
+    CURLOPT_HTTPHEADER     => [
+        'Content-Type: application/json',
+        'Authorization: Bearer ' . $_ENV['TRIBE_SERVER_API_KEY'],
+    ],
+    CURLOPT_POSTFIELDS     => json_encode(['user' => (string) $user]),
+]);
+
+$body   = curl_exec($curl);
+$status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+curl_close($curl);
+
+if ($status !== 200) {
+    http_response_code(502);
+    echo json_encode(['error' => 'Tribe did not issue a token.']);
+    exit;
+}
+
+echo $body;
+```
+
+- Replace `currentUserId()` with the app's own login check. It must return the logged-in user's ID, or `null`.
+- Set `TRIBE_SERVER_API_URL` and `TRIBE_SERVER_API_KEY` in the `.env` file that `_init.php` loads. Use a full API key without whitelisted domains. Only `TribeENV` values are built into the browser bundle, so these two stay on the server.
+- A misconfigured key returns `502` rather than `401`, so the service keeps retrying instead of silently treating the user as logged out.
+
+After login and logout, call `this.realtime.refresh()`. Subscriptions that were denied while the visitor was anonymous are not retried, so render components that use `room`, `user` or `presence` channels only for logged-in users.
+
+#### Local Development
+
+The Vite dev server does not run PHP, and its origin is not in Centrifugo's allowed list. Set `ALLOW_ALL_CONNECTIONS_DANGEROUSLY=true` in Tribe's `.env`, run `docker compose up -d`, and point the app at the local ports:
+
+```env
+TRIBE_CENTRIFUGO_URL="ws://localhost:12008/connection/websocket"
+TRIBE_CENTRIFUGO_TOKEN_URL="http://localhost:12000/socket.php"
+```
+
+In this mode, `socket.php` issues a token for the user `tribe` to every request.
 
 ---
 
