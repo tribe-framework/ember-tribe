@@ -1418,6 +1418,29 @@ import Editorjs from '../components/editorjs';
 
 ---
 
+### Rendering File Fields
+
+Junction's `csv-file`, `html-file` and `md-file` fields each store one file object with a `url`. The preinstalled components take that object, or a URL string, as `@file`. Relative URLs resolve against `TRIBE_API_URL` through the `file-url` helper.
+
+```gjs
+import CsvFile from '../components/csv-file';
+import HtmlFile from '../components/html-file';
+import MdFile from '../components/md-file';
+
+<template>
+  <CsvFile @file={{@model.modules.data_csv}} />
+  <HtmlFile @file={{@model.modules.embed_html}} @height="80vh" />
+  <MdFile @file={{@model.modules.notes_md}} />
+</template>
+```
+
+- `CsvFile` renders a Bootstrap table with a search box that filters rows. The first row is the header unless `@noHeader={{true}}` is passed.
+- `HtmlFile` renders a scrollable iframe with `sandbox="allow-scripts allow-same-origin"`. `@height` defaults to `75vh`.
+- `MdFile` renders GitHub-flavoured Markdown with highlighted code, footnotes, KaTeX math (`$…$`, `$$…$$`), Mermaid diagrams (` ```mermaid `), emoji shortcodes and heading anchors. The HTML is sanitised with DOMPurify.
+- `single-file` fields hold any file type and have no viewer. Read `url`, `name` and `mime` from the stored object.
+
+---
+
 ### Real-time Messaging (Centrifugo)
 
 Tribe includes a Centrifugo server for live updates. The channel rules, token issuing and server-side publishing are documented in the [tribe-core README](https://github.com/tribe-framework/tribe-core#real-time-messaging-centrifugo). This section covers the Ember side.
