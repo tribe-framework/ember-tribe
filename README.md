@@ -69,7 +69,7 @@ The addon automatically configures following essential packages:
 
 **Ember Addons:** `ember-modifier`, `@nullvoxpopuli/ember-composable-helpers`, `ember-truth-helpers`, `ember-svg-jar`, `ember-math-helpers`, `ember-cli-string-helpers`, `ember-file-upload`, `ember-basic-dropdown`, `ember-power-select`, `ember-click-outside`, `tracked-built-ins`, `ember-keyboard`, `ember-concurrency`, `ember-animated`
 
-**NPM Packages:** `dotenv`, `sass`, `bootstrap`, `@popperjs/core`, `animate.css`, `video.js`, `swiper`, `howler`, `ripplet.js`, `@ember/string`, `@editorjs/editorjs` (with `image`, `header`, `raw`, `code`, `marker`, `delimiter`, `quote`, `list`, `attaches`, `footnotes`, `table` tools), `editorjs-hyperlink`, `miragejs`, `papaparse`, `sortablejs`, `highlight.js`, `uuid`, `pretty-print-json`
+**NPM Packages:** `dotenv`, `sass`, `bootstrap`, `@popperjs/core`, `animate.css`, `video.js`, `swiper`, `howler`, `ripplet.js`, `@ember/string`, `@editorjs/editorjs` (with `image`, `header`, `raw`, `code`, `marker`, `delimiter`, `quote`, `list`, `attaches`, `footnotes`, `table` tools), `editorjs-hyperlink`, `miragejs`, `papaparse`, `sortablejs`, `highlight.js`, `uuid`, `pretty-print-json`, `markdown-it` (with `footnote`, `task-lists`, `emoji`, `anchor`, `texmath` plugins), `katex`, `mermaid`, `dompurify`
 
 **Built-in features that can be used in routes and components**:
 
@@ -83,7 +83,9 @@ The addon automatically configures following essential packages:
 - `types`: Automatic model generation from backend tracks
 - `cookies`: `setCookie`, `getCookie` and `eraseCookie` actions
 
-**Preinstalled components**: `editorjs` (renders Editor.js JSON), `storylang` (visualises `public/storylang.json`)
+**Preinstalled components**: `editorjs` (renders Editor.js JSON), `storylang` (visualises `public/storylang.json`), `csv-file` (renders a `csv-file` field as a searchable Bootstrap table), `html-file` (renders an `html-file` field in a scrollable, script-enabled iframe), `md-file` (renders an `md-file` field as Markdown with GFM, footnotes, KaTeX, Mermaid, emoji and heading anchors)
+
+**Preinstalled helpers**: `file-url` (resolves an uploaded file object or path against `TRIBE_API_URL`)
 
 **Preinstalled modifiers**: `did-insert`, `set-style`
 

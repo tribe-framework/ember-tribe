@@ -72,6 +72,15 @@ module.exports = {
       { name: 'highlight.js' },
       { name: 'uuid' },
       { name: 'pretty-print-json' },
+      { name: 'markdown-it' },
+      { name: 'markdown-it-footnote' },
+      { name: 'markdown-it-task-lists' },
+      { name: 'markdown-it-emoji' },
+      { name: 'markdown-it-anchor' },
+      { name: 'markdown-it-texmath' },
+      { name: 'katex' },
+      { name: 'mermaid' },
+      { name: 'dompurify' },
     ]).then(() => {
       return this.addAddonsToProject({
         packages: [
