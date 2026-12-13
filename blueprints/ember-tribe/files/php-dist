@@ -144,7 +144,7 @@ function removeTags(html, tagName, predicate) {
   // Remove <meta name="description"> ------------------------------------
   html = removeTags(html, "meta", (attrs) => {
     // Match name="description" or name='description'
-    return /name\s*=\s*["']description["']/i.test(attrs);
+    return /name\s*=\s*["'](description|robots|OAI-SearchBot|ChatGPT-User|Claude-SearchBot|Claude-User|PerplexityBot|Perplexity-User)["']/i.test(attrs);
   });
 
   // Remove <title>…</title> --------------------------------------------
